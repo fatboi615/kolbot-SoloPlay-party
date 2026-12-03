@@ -27,6 +27,8 @@ Whoever is **furthest behind** (difficulty first, then act, then level) makes th
 
 This also fixes quests that only work in a game made by someone who hasn't done them yet - like **Khalim's Will**, where the Compelling Orb is already broken in a game made by someone who finished it. Turn it off with `HostRotation: false` (the `Groups` leader always hosts).
 
+TCP/IP profiles force it off. D2BotNG Mode is fixed on each profile (`Host TCP/IP` or `Join TCP/IP`), so a joiner cannot take a turn making the game. See **TCP/IP / offline** below.
+
 ### Taxi
 A follower that can **teleport** (a sorc) is the party's taxi. At the start of each quest whose area has no waypoint (Catacombs 4, Radament's sewers, Durance 3, Chaos Sanctuary, Throne...), it teleports there, opens a town portal and comes back through it. Everyone else waits in town (up to `TaxiWait` seconds) and takes that portal instead of walking - including when they're only helping the taxi with its own quest, so nobody chases it area by area. When the taxi runs that quest itself, it doesn't come back: it waits by its portal and starts the quest from there, without the usual trip to town and second teleport down. If the taxi can't make it, they carry on like normal.
 
@@ -152,6 +154,56 @@ Diablo II 1.14d can't scale its window; stretching add-ons like cnc-ddraw rescal
 
 > If you run D2BotNG from a copied folder, check `d2botng.json` (`basePath`) and `data/ng/frameworks.json` (`d2bsPath`) point at that folder, and that `d2bs/d2bs.ini` has a section for each profile - otherwise the game loads scripts from a different copy.
 
+## TCP/IP / offline
+
+Offline TCP/IP has no battle.net lobby. The host clicks **Host**. The joiner clicks **Join** and types an IP address. Party followers used to stop with `TcpJoin is unsupported.` That stop stays for a profile that is not in an enabled party. In party mode the joiner waits, then types `HostIP`.
+
+In-game play (the script list, portals, waiting, battle orders) is the same as a battle.net party. Only the out-of-game screens change.
+
+### Profile Mode
+
+D2BotNG **Mode** is fixed on the profile. It does not change from game to game.
+
+| Profile | D2BotNG Mode | Entry script |
+|---|---|---|
+| The `Groups` leader | **Host TCP/IP** | `D2BotSoloPlay.dbj` |
+| Every follower | **Join TCP/IP** | `D2BotSoloPlay.dbj` |
+
+Do not use `D2BotFollow.dbj`. SoloPlay still has to level the character.
+
+`HostRotation` is turned off for these profiles and logged once when the entry script starts. With the default `HostRotation: true` the line begins `TCP/IP mode: HostRotation forced off (D2BotNG Mode is fixed per profile).` The `Groups` leader is the only host. A Join TCP/IP profile cannot create a game, so it cannot rotate into the host seat. If the leader is set to Join TCP/IP, or a follower is set to Host TCP/IP, the profile prints a warning at startup.
+
+### HostIP
+
+In `Settings/PartySettings.js`:
+
+```js
+HostIP: "127.0.0.1",
+```
+
+- **Same PC:** leave `127.0.0.1`. Every game client on this machine joins the host through localhost.
+- **Different PCs:** set `HostIP` to the **host PC's LAN address** (the machine running the Host TCP/IP profile). That is the address the joiner types into the IP box.
+
+The party still talks through files in `libs/SoloPlay/.soloplay/party`. Those files are on local disk. Bots on different PCs can only coordinate if every client reads and writes that **same folder** (a shared drive mapped to the same path). `HostIP` is only the game connection. An existing `PartySettings.js` that does not mention `HostIP` already defaults to `127.0.0.1`.
+
+### Start order
+
+1. Start the **followers** first. Each one goes Main Menu → Other Multiplayer → TCP/IP → **Join**, then sits on the Enter IP screen. Status: `Party :: Waiting for <leader> to be in game` (or the usual "waiting for leader" line). They do not click OK yet.
+2. Start the **leader**. It clicks **Host**, picks its character, and picks a difficulty on the single-player difficulty screen (the lowest difficulty any online member still needs, same as `Party.chooseDifficulty`).
+3. When the leader is in game, its party file says it is in game and hosting. Each follower types `HostIP`, clicks OK, picks its character, and joins. There is no game name and no password.
+4. When the host leaves, the TCP/IP game ends for everyone. Followers land back on the TCP/IP menu or the Enter IP screen and wait for the next game. They do not open the battle.net join window. A failed connect (`Unable to connect`) is dismissed and they wait again.
+
+### Limits
+
+- **Host rotation is off.** Quests that only work in a game made by someone who has not finished them (Khalim's Will) are not fixed by rotation here, because the joiner cannot host that game.
+- **Rush** that needs the character who is behind to make the game only works when that character is the Host TCP/IP profile.
+- **Catch-up** (a follower making its own solo games) does not work on a Join TCP/IP profile. It cannot create a game.
+- **No lobby.** Game name and password are not used. Rejoining after a chicken is not a lobby rejoin: if the host leaves, the game is gone and the next one is a new Host click.
+- **One client per CD key**, same as any multi-window setup. TCP/IP still needs a key in each running game.
+- Realm does not matter. The profiles still need the same character mode (all softcore expansion, and so on) so the characters can share a game.
+
+The screen after a game ends has to be confirmed in game. This build handles the screens kolbot actually has: the TCP/IP menu (`TcpIp`: Host / Join / Cancel), the Enter IP dialog (`TcpIpEnterIp`), the unable-to-connect popup (`TcpIpUnableToConnect`), the shared character-select screens, and the single-player difficulty screen (`SelectDifficultySP`). The kolbot sdk has no separate TCP/IP difficulty location. The host clicks `Controls.TcpIpHost`. The joiner clicks `Controls.TcpIpJoin`, writes `HostIP` into `Controls.IPAdress`, and clicks `Controls.IPAdressOk` (those are the control names in kolbot, including the spelling of `IPAdress`).
+
 ## Settings (`Settings/PartySettings.js`)
 
 | Setting | Default | What it does |
@@ -173,7 +225,8 @@ Diablo II 1.14d can't scale its window; stretching add-ons like cnc-ddraw rescal
 | `LeaderWaits` | true | Leader pauses when a follower falls behind |
 | `WaitDistance` | 25 | Yards back that counts as "behind" |
 | `MaxWaitSeconds` | 8 | Longest catch-up pause (only right after a move) |
-| `HostRotation` | true | Furthest-behind member hosts the games, everyone joins to catch it up |
+| `HostRotation` | true | Furthest-behind member hosts the games, everyone joins to catch it up. Forced off for TCP/IP profiles |
+| `HostIP` | 127.0.0.1 | IP followers type to join a TCP/IP host. The host PC's LAN address when the bots are not on one machine |
 | `MakeWay` | true | Helpers right next to a leader that keeps failing to move step behind it for a few seconds (narrow walkways, doors) |
 | `ShareRunes` | true | Members hand each other runes someone needs for a runeword (see Sharing runes) |
 | `DangerCooldownGames` | 3 | A run the host went down in twice in one game is left to the others for this many of its next games. 0 = off |
@@ -240,6 +293,6 @@ Live state is in `.soloplay/party/` (delete any time to reset):
 |---|---|
 | `Modules/Party.js` | New - all party logic |
 | `+setup/PartySettings.js` | New - settings template |
-| `OOG/SoloEntry.js`, `OOG/OOGOverrides.js` | Followers join instead of create; leader picks party difficulty; party heartbeat |
+| `OOG/SoloEntry.js`, `OOG/OOGOverrides.js` | Followers join instead of create; leader picks party difficulty; party heartbeat. TCP/IP: host clicks Host and picks difficulty, followers type `HostIP` once the host is in game |
 | `Core/LoaderOverrides.js` | `Loader.run` split into `Loader.runIndexedScript` so one script can run on its own (solo unchanged) |
 | `SoloPlay.js` | Uses the party loop when enabled; fixes the `SimpleParty` require path (`../modules/workers/SimpleParty`) |

@@ -74,6 +74,8 @@
     // of going back to town and walking through the portal again. Seconds it waits there at most. 0 = old way.
     TaxiHoldSeconds: 120,
     HostRotation: true,
+    // followers type this on the TCP/IP "Enter IP" screen. 127.0.0.1 on one PC; the host's LAN address otherwise.
+    HostIP: "127.0.0.1",
     HoldAtPortal: true,
     PortalHoldMinutes: 10,
     GatherWait: 30,
@@ -148,6 +150,28 @@
   })();
 
   const enabled = !!settings.Enabled && !!group;
+
+  /**
+   * D2BotNG Mode is Host TCP/IP or Join TCP/IP. That choice is fixed on the profile, so a joiner
+   * cannot take a turn making games.
+   * @returns {boolean}
+   */
+  const tcpIpProfile = function () {
+    try {
+      let t = Profile().type;
+      return t === sdk.game.profiletype.TcpIpHost || t === sdk.game.profiletype.TcpIpJoin;
+    } catch (e) {
+      return false;
+    }
+  };
+
+  /** this load turned HostRotation off because the profile is TCP/IP */
+  let tcpRotationForced = false;
+  if (enabled && tcpIpProfile() && settings.HostRotation) {
+    settings.HostRotation = false;
+    tcpRotationForced = true;
+  }
+
   /** the leader from PartySettings - hosts unless someone is behind (HostRotation) */
   const configuredLeader = enabled ? group.leader : "";
   const members = enabled ? [configuredLeader].concat(group.followers) : [];
@@ -372,6 +396,8 @@
 
   const inGameNow = function () {
     try {
+      // TCP/IP games often have no lobby name. me.gameserverip is the address; me.gamename may be empty.
+      if (tcpIpProfile()) return !!(me.ingame && me.gameReady);
       return !!(me.ingame && me.gameReady && me.gamename);
     } catch (e) {
       return false;
@@ -657,6 +683,8 @@
   let _lastGameLoaded = false;
   /** how often we went back into each game - a game that keeps crashing us isn't worth a 4th try */
   let _rejoins = {};
+  /** TCP/IP has no lobby game name. One id for this stay-in-game, cleared when we leave. */
+  let _tcpStayId = "";
   const loadLastGame = function () {
     if (_lastGameLoaded) return;
     _lastGameLoaded = true;
@@ -686,8 +714,11 @@
     let inGame = false;
     let [game, pass, diff, charName] = ["", "", "", ""];
 
+    let tcp = tcpIpProfile();
     try {
-      inGame = !!(me.ingame && me.gameReady && me.gamename);
+      inGame = tcp
+        ? !!(me.ingame && me.gameReady)
+        : !!(me.ingame && me.gameReady && me.gamename);
     } catch (e) {
       inGame = false;
     }
@@ -695,6 +726,10 @@
     if (inGame) {
       try {
         game = me.gamename || "";
+        if (tcp && !game) {
+          if (!_tcpStayId) _tcpStayId = "tcpip-" + Date.now();
+          game = _tcpStayId;
+        }
         pass = me.gamepassword || "";
         diff = DIFFS[me.diff] || "";
         charName = me.name || "";
@@ -702,6 +737,11 @@
       } catch (e) {
         inGame = false;
       }
+    }
+    // A one-tick me.ingame flicker (act change) must not mint a new id. Clear it only once
+    // the host has actually dropped the game (markHosting(false)).
+    if (tcp && !inGame && !_oogExtra.hosting) {
+      _tcpStayId = "";
     }
 
     if (!charName) {
@@ -864,6 +904,32 @@
           "WARNING: " + p + " has a different mode prefix than " + myProfile
           + " (" + p.split("-")[0].toUpperCase() + " vs " + myPrefix.toUpperCase() + ")."
           + " Ladder/non-ladder, hardcore/softcore and classic/expansion chars can't play in the same game.",
+          true
+        );
+        ok = false;
+      }
+    }
+
+    if (tcpIpProfile()) {
+      let mode = Profile().type === sdk.game.profiletype.TcpIpHost ? "Host TCP/IP" : "Join TCP/IP";
+      log(
+        "TCP/IP mode: HostRotation " + (tcpRotationForced ? "forced off" : "is off")
+        + " (D2BotNG Mode is fixed per profile). This profile is " + mode
+        + ". Followers use HostIP " + (settings.HostIP || "127.0.0.1") + ".",
+        true
+      );
+      if (Profile().type === sdk.game.profiletype.TcpIpJoin && myProfile === configuredLeader) {
+        log(
+          "WARNING: the Groups leader is Join TCP/IP, so it cannot host. "
+          + "Set that profile's D2BotNG Mode to Host TCP/IP.",
+          true
+        );
+        ok = false;
+      }
+      if (Profile().type === sdk.game.profiletype.TcpIpHost && myProfile !== configuredLeader) {
+        log(
+          "WARNING: this profile is Host TCP/IP but it is not the Groups leader. "
+          + "HostRotation is off, so only the Groups leader hosts.",
           true
         );
         ok = false;
