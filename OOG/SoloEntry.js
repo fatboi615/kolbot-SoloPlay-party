@@ -189,12 +189,20 @@ function main () {
       } catch (e) {
         tcpLoc = -1;
       }
+      // Character select and the difficulty screen are out of game. If LocationAction runs
+      // while Starter.inGame is still set, the host is logged into the next game before
+      // this one is marked over and the shared game id never changes.
       let tcpMenu = tcpLoc === sdk.game.locations.TcpIp
         || tcpLoc === sdk.game.locations.TcpIpEnterIp
         || tcpLoc === sdk.game.locations.TcpIpUnableToConnect
         || tcpLoc === sdk.game.locations.MainMenu
         || tcpLoc === sdk.game.locations.OtherMultiplayer
-        || tcpLoc === sdk.game.locations.Disconnected;
+        || tcpLoc === sdk.game.locations.Disconnected
+        || tcpLoc === sdk.game.locations.CharSelect
+        || tcpLoc === sdk.game.locations.CharSelectNoChars
+        || tcpLoc === sdk.game.locations.CharSelectConnecting
+        || tcpLoc === sdk.game.locations.CharSelectPleaseWait
+        || tcpLoc === sdk.game.locations.SelectDifficultySP;
       if (tcpMenu || tcpLeft >= 3) {
         if (Profile().type === sdk.game.profiletype.TcpIpHost && SoloParty.configuredLeader) {
           SoloParty.markHosting(false);

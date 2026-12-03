@@ -313,9 +313,61 @@
     return !!obj && typeof obj.tick === "number" && (Date.now() - obj.tick) < seconds * 1000;
   };
 
+  const tcpGamePrefix = "tcpip-";
+
+  const isTcpHostProfile = function () {
+    try {
+      return Profile().type === sdk.game.profiletype.TcpIpHost;
+    } catch (e) {
+      return false;
+    }
+  };
+
+  /**
+   * Id the Host TCP/IP profile published for this stay-in-game. Empty when that file
+   * has a real lobby name, or the host has not published one yet.
+   * @returns {string}
+   */
+  const publishedTcpGameId = function () {
+    let host = isTcpHostProfile() ? myProfile : (configuredLeader || "");
+    if (!host) return "";
+    let oog = null;
+    try {
+      oog = Party.readOog(host);
+    } catch (e) {
+      return "";
+    }
+    if (!oog || oog.status !== "ingame" || !oog.hosting || !oog.game) return "";
+    let id = String(oog.game);
+    return id.indexOf(tcpGamePrefix) === 0 ? id : "";
+  };
+
+  /**
+   * Game identity shared by the party files. A named game uses me.gamename, so battle.net
+   * is unchanged. A nameless TCP/IP game uses the single id the host published.
+   * @returns {string}
+   */
+  const currentGameId = function () {
+    let named = "";
+    try {
+      named = me.gamename || "";
+    } catch (e) {
+      named = "";
+    }
+    if (named) return named;
+    if (!tcpIpProfile()) return "";
+    try {
+      if (!(me.ingame && me.gameReady)) return "";
+    } catch (e2) {
+      return "";
+    }
+    return publishedTcpGameId();
+  };
+
   const sameGame = function (name) {
     try {
-      return !!name && !!me.gamename && lc(name) === lc(me.gamename);
+      let mine = currentGameId();
+      return !!name && !!mine && lc(name) === lc(mine);
     } catch (e) {
       return false;
     }
@@ -727,8 +779,14 @@
       try {
         game = me.gamename || "";
         if (tcp && !game) {
-          if (!_tcpStayId) _tcpStayId = "tcpip-" + Date.now();
-          game = _tcpStayId;
+          // Only the host mints an id. Followers copy that one, so both sides name the same game.
+          if (isTcpHostProfile()) {
+            if (!_tcpStayId) _tcpStayId = tcpGamePrefix + Date.now();
+            game = _tcpStayId;
+          } else {
+            let shared = publishedTcpGameId();
+            if (shared) game = shared;
+          }
         }
         pass = me.gamepassword || "";
         diff = DIFFS[me.diff] || "";
@@ -1126,7 +1184,7 @@
     try {
       live = {
         tick: Date.now(),
-        game: me.gamename || "",
+        game: currentGameId(),
         charName: me.name,
         area: me.area,
         x: me.x,
@@ -1594,8 +1652,8 @@
     try {
       let data = Party.readStuck();
       if (!Object.keys(data.scripts).length) return false;
-      if (data.soloGame === me.gamename) return false; // our scripts restarting inside the same game
-      data.soloGame = me.gamename;
+      if (data.soloGame === currentGameId()) return false; // our scripts restarting inside the same game
+      data.soloGame = currentGameId();
       data.soloStarted += 1;
       !data.soloSince && (data.soloSince = Date.now());
       const limit = me.diff === sdk.difficulty.Hell ? Math.min(2, settings.MaxCatchUpGames) : settings.MaxCatchUpGames;
@@ -2645,7 +2703,7 @@
         }
       })()
       + " town=" + (me.inTown ? 1 : 0) + " step=" + (st.step || 0) + " script=" + (st.script || "") + " running=" + (st.running || "")
-      + " helping=" + helping + " game=" + (me.gamename || ""));
+      + " helping=" + helping + " game=" + (currentGameId() || ""));
   };
 
   /** background worker: end a rush game that's gone nowhere for too long */
@@ -2666,7 +2724,7 @@
     _rushDeadline = 0;
     log("The rush is stuck (nothing finished in " + Math.round((Date.now() - (Party.state.rushStart || Date.now())) / 60000)
       + " min) - ending the rush game, normal play next game", true);
-    Object.assign(Party.state, { phase: "end", script: "", running: "", finishedGame: me.gamename || "" });
+    Object.assign(Party.state, { phase: "end", script: "", running: "", finishedGame: currentGameId() });
     Party.writeGame();
     _rushQuitAt = Date.now();
     try {
@@ -2705,7 +2763,7 @@
     _stall.fired = true;
     log("Nothing has moved for " + settings.StallMinutes + " minutes (" + getAreaName(me.area)
       + (Party.state.running ? ", " + Party.state.running : "") + ") - leaving this game to start fresh", true);
-    Object.assign(Party.state, { phase: isLeader ? "end" : "left", script: "", running: "", finishedGame: me.gamename || "" });
+    Object.assign(Party.state, { phase: isLeader ? "end" : "left", script: "", running: "", finishedGame: currentGameId() });
     Party.writeGame();
     _rushQuitAt = Date.now(); // rushWatchdog pulls the plug if the quit doesn't take
     try {
@@ -3274,7 +3332,7 @@
           true
         );
         me.overhead("Party: everyone is in " + live.profile + "'s game - joining it");
-        Party.state.finishedGame = me.gamename || "";
+        Party.state.finishedGame = currentGameId();
         Party.state.phase = "left";
         Party.writeGame();
         _hostCache = { tick: 0, value: "" };
@@ -3327,7 +3385,7 @@
           + (report.skipped.length ? ", left out: " + report.skipped.join(", ") : "")
           + ", host restarts: " + report.restarts + ", members: " + here.length + " - " + why, true);
         const row = [
-          new Date().toISOString(), me.gamename || "", ["Normal", "Nightmare", "Hell"][me.diff] || "", myProfile, mins,
+          new Date().toISOString(), currentGameId(), ["Normal", "Nightmare", "Hell"][me.diff] || "", myProfile, mins,
           here.length, report.runs.length, report.restarts, report.runs.join(" "), report.skipped.join(" "), why,
         ].join(",") + "\n";
         const file = "logs/party-report.csv";
@@ -3552,7 +3610,7 @@
       }
     }
 
-    Object.assign(Party.state, { phase: "end", script: "", needers: [], finishedGame: me.gamename || "" });
+    Object.assign(Party.state, { phase: "end", script: "", needers: [], finishedGame: currentGameId() });
     Party.writeGame();
     writeReport(endAsked ? "ended by command" : "finished the list");
     log("Leader finished the script list, ending game", true);
@@ -3672,7 +3730,7 @@
         !orphanSince && (orphanSince = getTickCount());
         if (getTickCount() - orphanSince > Time.seconds(45)) {
           log("Nobody is leading this game (" + leader + " is following too) - leaving", true);
-          Object.assign(Party.state, { phase: "left", finishedGame: me.gamename || "" });
+          Object.assign(Party.state, { phase: "left", finishedGame: currentGameId() });
           Party.writeGame();
           break;
         }
@@ -3772,7 +3830,7 @@
     }
 
     // remember this game is done so the entry script doesn't rejoin it
-    Party.state.finishedGame = me.gamename || "";
+    Party.state.finishedGame = currentGameId();
     Party.state.phase = "left";
     Party.writeGame();
   };
@@ -3900,7 +3958,7 @@
 
     if (Date.now() - _leaderSeenTick > Time.seconds(leaderLostLimit())) {
       _leaderGone = true;
-      Party.state.finishedGame = me.gamename || "";
+      Party.state.finishedGame = currentGameId();
       Party.state.phase = "left";
       Party.writeGame();
       log("Leader left the game - leaving and waiting for the next one", true);
@@ -4626,8 +4684,8 @@
     }
 
     if (_staleGame) {
-      log("Still in " + (me.gamename || "the old game") + ", a game we already ended - leaving", true);
-      Object.assign(Party.state, { phase: "left", finishedGame: me.gamename || "" });
+      log("Still in " + (currentGameId() || "the old game") + ", a game we already ended - leaving", true);
+      Object.assign(Party.state, { phase: "left", finishedGame: currentGameId() });
       Party.writeGame();
       scriptBroadcast("quit");
       delay(5000);

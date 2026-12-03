@@ -198,7 +198,7 @@ The party still talks through files in `libs/SoloPlay/.soloplay/party`. Those fi
 - **Host rotation is off.** Quests that only work in a game made by someone who has not finished them (Khalim's Will) are not fixed by rotation here, because the joiner cannot host that game.
 - **Rush** that needs the character who is behind to make the game only works when that character is the Host TCP/IP profile.
 - **Catch-up** (a follower making its own solo games) does not work on a Join TCP/IP profile. It cannot create a game.
-- **No lobby.** Game name and password are not used. Rejoining after a chicken is not a lobby rejoin: if the host leaves, the game is gone and the next one is a new Host click.
+- **No lobby.** Game name and password are not used. Rejoining after a chicken is not a lobby rejoin: if the host leaves, the game is gone and the next one is a new Host click. When the TCP/IP game itself has no name, the host publishes one id (`tcpip-` plus the time that game started) and every member uses that id, so they still agree which game they are in. The next host game gets a new id.
 - **One client per CD key**, same as any multi-window setup. TCP/IP still needs a key in each running game.
 - Realm does not matter. The profiles still need the same character mode (all softcore expansion, and so on) so the characters can share a game.
 
