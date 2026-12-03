@@ -84,6 +84,8 @@ function main () {
   addEventListener("scriptmsg", Starter.scriptMsgEvent);
 
   let oogTick = getTickCount();
+  // how many loops me.ingame has been false since we were in a TCP/IP game (act changes flicker)
+  let tcpLeft = 0;
 
   while (!Starter.handle) {
     delay(3);
@@ -95,7 +97,8 @@ function main () {
 
   load("threads/heartbeat.js");
 
-  if (Profile().type === sdk.game.profiletype.TcpIpJoin) {
+  // TCP/IP join has no lobby. Party mode types the host IP (OOGOverrides). A solo TcpIpJoin still stops.
+  if (Profile().type === sdk.game.profiletype.TcpIpJoin && !SoloParty.configuredLeader) {
     D2Bot.printToConsole("TcpJoin is unsupported.");
     D2Bot.stop();
   }
@@ -129,6 +132,7 @@ function main () {
   while (true) {
     // returns true before actually in game so we can't only use this check
     while (me.ingame) {
+      tcpLeft = 0;
       // returns false when switching acts so we can't use while
       if (me.gameReady) {
         Starter.isUp = "yes";
@@ -142,6 +146,11 @@ function main () {
           Settings.logPerformance && Tracker.update((getTickCount() - oogTick));
           oogTick = 0;
           D2Bot.updateStatus("In-Game :: Initializing threads...");
+          // followers wait on this flag before they type HostIP. TCP/IP never opens the lobby create-game window,
+          // which is where a battle.net host normally calls markHosting.
+          if (Profile().type === sdk.game.profiletype.TcpIpHost && SoloParty.configuredLeader) {
+            SoloParty.markHosting(true);
+          }
         } else {
           // Tracker
           if (Settings.logPerformance) {
@@ -165,6 +174,46 @@ function main () {
     // was in game so start recording oog time
     Starter.inGame && oogTick === 0 && (oogTick = getTickCount());
     Starter.isUp = "no";
+
+    // TCP/IP never passes through the lobby, which is where Starter.inGame is normally cleared.
+    // Dropping back to the TCP/IP menu (host left, game over) has to look like a new game to followers.
+    // me.ingame also goes false for a moment on an act change, so a single miss is not "game over"
+    // unless a TCP/IP menu is actually on screen.
+    if (!me.ingame && Starter.inGame
+      && (Profile().type === sdk.game.profiletype.TcpIpHost
+        || Profile().type === sdk.game.profiletype.TcpIpJoin)) {
+      tcpLeft += 1;
+      let tcpLoc = -1;
+      try {
+        tcpLoc = getLocation();
+      } catch (e) {
+        tcpLoc = -1;
+      }
+      // Character select and the difficulty screen are out of game. If LocationAction runs
+      // while Starter.inGame is still set, the host is logged into the next game before
+      // this one is marked over and the shared game id never changes.
+      let tcpMenu = tcpLoc === sdk.game.locations.TcpIp
+        || tcpLoc === sdk.game.locations.TcpIpEnterIp
+        || tcpLoc === sdk.game.locations.TcpIpUnableToConnect
+        || tcpLoc === sdk.game.locations.MainMenu
+        || tcpLoc === sdk.game.locations.OtherMultiplayer
+        || tcpLoc === sdk.game.locations.Disconnected
+        || tcpLoc === sdk.game.locations.CharSelect
+        || tcpLoc === sdk.game.locations.CharSelectNoChars
+        || tcpLoc === sdk.game.locations.CharSelectConnecting
+        || tcpLoc === sdk.game.locations.CharSelectPleaseWait
+        || tcpLoc === sdk.game.locations.SelectDifficultySP;
+      if (tcpMenu || tcpLeft >= 3) {
+        if (Profile().type === sdk.game.profiletype.TcpIpHost && SoloParty.configuredLeader) {
+          SoloParty.markHosting(false);
+        }
+        Starter.inGame = false;
+        Starter.lastGameStatus = "ready";
+        tcpLeft = 0;
+      }
+    } else {
+      tcpLeft = 0;
+    }
 
     LocationAction.run();
     SoloParty.oogHeartbeat();

@@ -64,6 +64,20 @@ const LocationAction = {
     }
   };
 
+  // TCP/IP host uses the single-player difficulty screen (sdk.game.locations.SelectDifficultySP).
+  // There is no separate TCP/IP difficulty location. Apply the party difficulty before the stock clicks.
+  const _selectDifficultySP = Starter.LocationEvents.selectDifficultySP;
+  Starter.LocationEvents.selectDifficultySP = function () {
+    if (Profile().type === sdk.game.profiletype.TcpIpHost) {
+      checkDifficulty();
+      if (Party.configuredLeader && Party.isLeader) {
+        Starter.gameInfo.difficulty = Party.chooseDifficulty(Starter.gameInfo.difficulty || "Normal");
+        D2Bot.updateStatus("Party :: TCP/IP host " + Starter.gameInfo.difficulty);
+      }
+    }
+    return _selectDifficultySP();
+  };
+
   const oogCheck = function () {
     return (
       AutoMule.outOfGameCheck()
@@ -801,9 +815,16 @@ const LocationAction = {
         // SP/TCP  characters
         try {
           if (getLocation() === sdk.game.locations.MainMenu) {
-            pType === sdk.game.profiletype.SinglePlayer
-              ? Controls.SinglePlayer.click()
-              : ControlAction.loginOtherMultiplayer();
+            if (pType === sdk.game.profiletype.SinglePlayer) {
+              Controls.SinglePlayer.click();
+            } else if (pType === sdk.game.profiletype.TcpIpHost || pType === sdk.game.profiletype.TcpIpJoin) {
+              // loginOtherMultiplayer() hits TcpIp and clicks Controls.TcpIpCancel.
+              // Leave the screen to the TcpIp / TcpIpEnterIp location handlers below.
+              Controls.OtherMultiplayer.click();
+              return;
+            } else {
+              ControlAction.loginOtherMultiplayer();
+            }
           }
           checkDifficulty();
           Starter.LocationEvents.charSelect(getLocation());
@@ -1214,7 +1235,17 @@ const LocationAction = {
       : Controls.EmailDontRegister.click();
   });
 
+  // TCP/IP uses these same character-select screens (no separate TCP/IP character location).
   locations.set(sdk.game.locations.CharSelect, function (loc) {
+    // Dropped here after the host's game ended: don't click OK into a dead game. Back out to TCP/IP and wait.
+    if (Profile().type === sdk.game.profiletype.TcpIpJoin && Party.configuredLeader) {
+      let ready = tcpHostReady();
+      if (!ready.ready) {
+        D2Bot.updateStatus("Party :: " + ready.wait);
+        Controls.BottomLeftExit.click();
+        return;
+      }
+    }
     Starter.LocationEvents.charSelect(loc);
   });
 
@@ -1230,6 +1261,11 @@ const LocationAction = {
     if (!Starter.locationTimeout(Time.seconds(5), loc)) {
       Controls.BottomLeftExit.click();
     }
+  });
+
+  // Shared with single player. The wrapper on selectDifficultySP picks the party difficulty for a TCP/IP host.
+  locations.set(sdk.game.locations.SelectDifficultySP, function () {
+    Starter.LocationEvents.selectDifficultySP();
   });
 
   locations.set(sdk.game.locations.Lobby, function () {
@@ -1435,6 +1471,120 @@ const LocationAction = {
     }
 
     Starter.locationTimeout(15000, loc);
+  });
+
+  const partyHostIP = function () {
+    let ip = "";
+    try {
+      ip = String((Party.settings && Party.settings.HostIP) || "").trim();
+    } catch (e) {
+      ip = "";
+    }
+    return ip || "127.0.0.1";
+  };
+
+  /**
+   * Join only once the party file says the host is in game and hosting.
+   * A battle.net follower uses the game name; a TCP/IP follower uses it as the "host is ready" signal.
+   * @returns {{ ready: boolean, wait: string, game: string }}
+   */
+  const tcpHostReady = function () {
+    let target = { wait: "Waiting for host" };
+    try {
+      target = Party.getJoinTarget() || target;
+    } catch (e) {
+      return { ready: false, wait: "Waiting for host", game: "" };
+    }
+    if (!target.game) {
+      return { ready: false, wait: target.wait || "Waiting for host", game: "" };
+    }
+    let info = null;
+    try {
+      info = Party.readOog(Party.leader);
+    } catch (e2) {
+      info = null;
+    }
+    if (!info || info.status !== "ingame" || !info.hosting || !info.game) {
+      return {
+        ready: false,
+        wait: "Waiting for " + (Party.leader || "host") + " to be in game",
+        game: "",
+      };
+    }
+    return { ready: true, wait: "", game: String(info.game) };
+  };
+
+  /** last TCP/IP game we announced a join for, so the console line is once per game */
+  let lastTcpJoinGame = "";
+
+  // Stock Locations.js clicks Host for TcpIpHost and Cancel for everyone else, which is why a joiner never gets in.
+  locations.set(sdk.game.locations.TcpIp, function () {
+    let pType = Profile().type;
+    if (pType === sdk.game.profiletype.TcpIpHost) {
+      D2Bot.updateStatus("Party :: TCP/IP host");
+      Controls.TcpIpHost.click();
+      return;
+    }
+    if (pType === sdk.game.profiletype.TcpIpJoin && Party.configuredLeader) {
+      D2Bot.updateStatus("Party :: TCP/IP join");
+      Controls.TcpIpJoin.click();
+      return;
+    }
+    Controls.TcpIpCancel.click();
+  });
+
+  // Stock handler clicks PopupNo (cancel). Followers wait here, including after the host's game ends and they drop back.
+  locations.set(sdk.game.locations.TcpIpEnterIp, function (loc) {
+    let pType = Profile().type;
+    if (pType !== sdk.game.profiletype.TcpIpJoin || !Party.configuredLeader) {
+      Controls.PopupNo.click();
+      return;
+    }
+
+    let ready = tcpHostReady();
+    if (!ready.ready) {
+      D2Bot.updateStatus("Party :: " + ready.wait);
+      delay(2000);
+      return;
+    }
+
+    let ip = partyHostIP();
+    if (lastTcpJoinGame !== ready.game) {
+      lastTcpJoinGame = ready.game;
+      D2Bot.printToConsole("[Party] Joining TCP/IP host at " + ip, sdk.colors.D2Bot.Gold);
+    }
+    D2Bot.updateStatus("Party :: TCP/IP " + ip);
+
+    me.blockMouse = true;
+    try {
+      // Controls.IPAdress is the upstream name (the spelling is missing a d). OK is Controls.IPAdressOk.
+      if (Controls.IPAdress.setText(ip)
+        && Controls.IPAdressOk.click()
+        && Starter.locationTimeout(5000, loc)
+        && getLocation() === sdk.game.locations.CharSelect) {
+        try {
+          login(me.profile);
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      me.blockMouse = false;
+    }
+  });
+
+  locations.set(sdk.game.locations.TcpIpUnableToConnect, function () {
+    if (Profile().type === sdk.game.profiletype.TcpIpJoin && Party.configuredLeader) {
+      // Host was not in a game yet, or the game ended under us. Dismiss and wait on the TCP/IP screens again.
+      lastTcpJoinGame = "";
+      D2Bot.updateStatus("Party :: TCP/IP no host, waiting");
+      Controls.OkCentered.click();
+      delay(1500);
+      return;
+    }
+    Starter.LocationEvents.unableToConnect();
   });
 
   locations.set(sdk.game.locations.OkCenteredErrorPopUp, function () {
