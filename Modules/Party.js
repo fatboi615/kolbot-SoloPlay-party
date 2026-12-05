@@ -542,7 +542,7 @@
       _soloSeedTick = Date.now();
       let changed = false;
       forced.forEach(function (script) {
-        if (data.scripts[script] >= settings.CatchUpAfterFails) return;
+        if ((data.scripts[script] || 0) >= settings.CatchUpAfterFails) return;
         if (gaveUp(script)) return;
         const needed = questScripts.includes(script) ? questNotDone(script) : stillNeeds(script);
         if (!needed) return;
@@ -1770,6 +1770,12 @@
 
     _taxiRidden[_scriptStep] = true;
     const name = Party.charNameOf(taxi);
+    // we already went down in this script in this game (our scripts restarted during it): the taxi's portal drops us
+    // into the same spot, so don't ride it again - the normal way there (waypoint, walking, teleporting) it is
+    if ((_resumeDied[_scriptName] || 0) > 0) {
+      log("Not taking " + name + "'s taxi portal to " + getAreaName(dest) + " again - we went down in " + _scriptName + " earlier in this game", true);
+      return false;
+    }
     !me.inTown && Town.goToTown(act);
     me.act !== act && Town.goToTown(act);
 
