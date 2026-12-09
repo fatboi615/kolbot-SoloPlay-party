@@ -693,6 +693,17 @@
     },
   });
 
+  /**
+   * Out of game: this profile is a FOLLOWER in its party group (listed under the Groups leader in PartySettings),
+   * no matter who hosts right now (HostRotation) and no matter if it is off in solo catch-up.
+   * Party.isFollower is false in both of those cases, and that is why a follower sometimes sat through the
+   * lobby "Min game time wait" (Starter.Config.MinGameTime) after a chicken.
+   * @returns {boolean}
+   */
+  Party.isGroupFollower = function () {
+    return enabled && !!configuredLeader && myProfile !== configuredLeader;
+  };
+
   Party.readOog = function (profile) {
     return readJSON(filePath(profile, "oog"));
   };
