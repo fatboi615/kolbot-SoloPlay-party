@@ -15,7 +15,8 @@
 *   - Every profile uses D2BotSoloPlay.dbj as its entry script and a normal SoloPlay profile name
 *     (SCL-SORC, SCL-PAL, SCL-BAR ...). All members must share the same prefix (all SCL, or all HCL, etc).
 *   - All profiles run on the same PC / same D2BotNG (they talk through files in libs/SoloPlay/.soloplay/party).
-*   - Same realm for everyone.
+*   - Same realm for everyone. Offline TCP/IP is the exception: see HostIP and PARTY-MODE.md.
+*     The Groups leader's D2BotNG Mode is "Host TCP/IP", followers are "Join TCP/IP".
 */
 
 (function (module) {
@@ -145,6 +146,17 @@
      *   false = the leader from Groups always hosts.
      */
     HostRotation: true,
+
+    /**
+     * @desc - IP address followers type on the TCP/IP "Enter IP" screen.
+     *   127.0.0.1 when every bot runs on this PC.
+     *   When the bots are on different PCs, set this to the host PC's LAN address (the machine whose
+     *   profile Mode is "Host TCP/IP"). The game connects to that IP. The party still coordinates through
+     *   the files in libs/SoloPlay/.soloplay/party, so those files have to be the same folder for every bot
+     *   (one PC, or a shared drive). Ignored for battle.net / single player.
+     *   TCP/IP forces HostRotation off: D2BotNG Mode is fixed per profile, so a Join TCP/IP profile cannot host.
+     */
+    HostIP: "127.0.0.1",
 
     /**
      * @desc - rush: when one member is far behind (a brand new character), the party's teleporter (sorc) makes

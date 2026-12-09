@@ -74,6 +74,8 @@
     // of going back to town and walking through the portal again. Seconds it waits there at most. 0 = old way.
     TaxiHoldSeconds: 120,
     HostRotation: true,
+    // followers type this on the TCP/IP "Enter IP" screen. 127.0.0.1 on one PC; the host's LAN address otherwise.
+    HostIP: "127.0.0.1",
     HoldAtPortal: true,
     PortalHoldMinutes: 10,
     GatherWait: 30,
@@ -148,6 +150,28 @@
   })();
 
   const enabled = !!settings.Enabled && !!group;
+
+  /**
+   * D2BotNG Mode is Host TCP/IP or Join TCP/IP. That choice is fixed on the profile, so a joiner
+   * cannot take a turn making games.
+   * @returns {boolean}
+   */
+  const tcpIpProfile = function () {
+    try {
+      let t = Profile().type;
+      return t === sdk.game.profiletype.TcpIpHost || t === sdk.game.profiletype.TcpIpJoin;
+    } catch (e) {
+      return false;
+    }
+  };
+
+  /** this load turned HostRotation off because the profile is TCP/IP */
+  let tcpRotationForced = false;
+  if (enabled && tcpIpProfile() && settings.HostRotation) {
+    settings.HostRotation = false;
+    tcpRotationForced = true;
+  }
+
   /** the leader from PartySettings - hosts unless someone is behind (HostRotation) */
   const configuredLeader = enabled ? group.leader : "";
   const members = enabled ? [configuredLeader].concat(group.followers) : [];
@@ -289,9 +313,61 @@
     return !!obj && typeof obj.tick === "number" && (Date.now() - obj.tick) < seconds * 1000;
   };
 
+  const tcpGamePrefix = "tcpip-";
+
+  const isTcpHostProfile = function () {
+    try {
+      return Profile().type === sdk.game.profiletype.TcpIpHost;
+    } catch (e) {
+      return false;
+    }
+  };
+
+  /**
+   * Id the Host TCP/IP profile published for this stay-in-game. Empty when that file
+   * has a real lobby name, or the host has not published one yet.
+   * @returns {string}
+   */
+  const publishedTcpGameId = function () {
+    let host = isTcpHostProfile() ? myProfile : (configuredLeader || "");
+    if (!host) return "";
+    let oog = null;
+    try {
+      oog = Party.readOog(host);
+    } catch (e) {
+      return "";
+    }
+    if (!oog || oog.status !== "ingame" || !oog.hosting || !oog.game) return "";
+    let id = String(oog.game);
+    return id.indexOf(tcpGamePrefix) === 0 ? id : "";
+  };
+
+  /**
+   * Game identity shared by the party files. A named game uses me.gamename, so battle.net
+   * is unchanged. A nameless TCP/IP game uses the single id the host published.
+   * @returns {string}
+   */
+  const currentGameId = function () {
+    let named = "";
+    try {
+      named = me.gamename || "";
+    } catch (e) {
+      named = "";
+    }
+    if (named) return named;
+    if (!tcpIpProfile()) return "";
+    try {
+      if (!(me.ingame && me.gameReady)) return "";
+    } catch (e2) {
+      return "";
+    }
+    return publishedTcpGameId();
+  };
+
   const sameGame = function (name) {
     try {
-      return !!name && !!me.gamename && lc(name) === lc(me.gamename);
+      let mine = currentGameId();
+      return !!name && !!mine && lc(name) === lc(mine);
     } catch (e) {
       return false;
     }
@@ -372,6 +448,8 @@
 
   const inGameNow = function () {
     try {
+      // TCP/IP games often have no lobby name. me.gameserverip is the address; me.gamename may be empty.
+      if (tcpIpProfile()) return !!(me.ingame && me.gameReady);
       return !!(me.ingame && me.gameReady && me.gamename);
     } catch (e) {
       return false;
@@ -657,6 +735,8 @@
   let _lastGameLoaded = false;
   /** how often we went back into each game - a game that keeps crashing us isn't worth a 4th try */
   let _rejoins = {};
+  /** TCP/IP has no lobby game name. One id for this stay-in-game, cleared when we leave. */
+  let _tcpStayId = "";
   const loadLastGame = function () {
     if (_lastGameLoaded) return;
     _lastGameLoaded = true;
@@ -686,8 +766,11 @@
     let inGame = false;
     let [game, pass, diff, charName] = ["", "", "", ""];
 
+    let tcp = tcpIpProfile();
     try {
-      inGame = !!(me.ingame && me.gameReady && me.gamename);
+      inGame = tcp
+        ? !!(me.ingame && me.gameReady)
+        : !!(me.ingame && me.gameReady && me.gamename);
     } catch (e) {
       inGame = false;
     }
@@ -695,6 +778,16 @@
     if (inGame) {
       try {
         game = me.gamename || "";
+        if (tcp && !game) {
+          // Only the host mints an id. Followers copy that one, so both sides name the same game.
+          if (isTcpHostProfile()) {
+            if (!_tcpStayId) _tcpStayId = tcpGamePrefix + Date.now();
+            game = _tcpStayId;
+          } else {
+            let shared = publishedTcpGameId();
+            if (shared) game = shared;
+          }
+        }
         pass = me.gamepassword || "";
         diff = DIFFS[me.diff] || "";
         charName = me.name || "";
@@ -702,6 +795,11 @@
       } catch (e) {
         inGame = false;
       }
+    }
+    // A one-tick me.ingame flicker (act change) must not mint a new id. Clear it only once
+    // the host has actually dropped the game (markHosting(false)).
+    if (tcp && !inGame && !_oogExtra.hosting) {
+      _tcpStayId = "";
     }
 
     if (!charName) {
@@ -864,6 +962,32 @@
           "WARNING: " + p + " has a different mode prefix than " + myProfile
           + " (" + p.split("-")[0].toUpperCase() + " vs " + myPrefix.toUpperCase() + ")."
           + " Ladder/non-ladder, hardcore/softcore and classic/expansion chars can't play in the same game.",
+          true
+        );
+        ok = false;
+      }
+    }
+
+    if (tcpIpProfile()) {
+      let mode = Profile().type === sdk.game.profiletype.TcpIpHost ? "Host TCP/IP" : "Join TCP/IP";
+      log(
+        "TCP/IP mode: HostRotation " + (tcpRotationForced ? "forced off" : "is off")
+        + " (D2BotNG Mode is fixed per profile). This profile is " + mode
+        + ". Followers use HostIP " + (settings.HostIP || "127.0.0.1") + ".",
+        true
+      );
+      if (Profile().type === sdk.game.profiletype.TcpIpJoin && myProfile === configuredLeader) {
+        log(
+          "WARNING: the Groups leader is Join TCP/IP, so it cannot host. "
+          + "Set that profile's D2BotNG Mode to Host TCP/IP.",
+          true
+        );
+        ok = false;
+      }
+      if (Profile().type === sdk.game.profiletype.TcpIpHost && myProfile !== configuredLeader) {
+        log(
+          "WARNING: this profile is Host TCP/IP but it is not the Groups leader. "
+          + "HostRotation is off, so only the Groups leader hosts.",
           true
         );
         ok = false;
@@ -1060,7 +1184,7 @@
     try {
       live = {
         tick: Date.now(),
-        game: me.gamename || "",
+        game: currentGameId(),
         charName: me.name,
         area: me.area,
         x: me.x,
@@ -1557,8 +1681,8 @@
     try {
       let data = Party.readStuck();
       if (!Object.keys(data.scripts).length) return false;
-      if (data.soloGame === me.gamename) return false; // our scripts restarting inside the same game
-      data.soloGame = me.gamename;
+      if (data.soloGame === currentGameId()) return false; // our scripts restarting inside the same game
+      data.soloGame = currentGameId();
       data.soloStarted += 1;
       !data.soloSince && (data.soloSince = Date.now());
       const limit = me.diff === sdk.difficulty.Hell ? Math.min(2, settings.MaxCatchUpGames) : settings.MaxCatchUpGames;
@@ -2614,7 +2738,7 @@
         }
       })()
       + " town=" + (me.inTown ? 1 : 0) + " step=" + (st.step || 0) + " script=" + (st.script || "") + " running=" + (st.running || "")
-      + " helping=" + helping + " game=" + (me.gamename || ""));
+      + " helping=" + helping + " game=" + (currentGameId() || ""));
   };
 
   /** background worker: end a rush game that's gone nowhere for too long */
@@ -2635,7 +2759,7 @@
     _rushDeadline = 0;
     log("The rush is stuck (nothing finished in " + Math.round((Date.now() - (Party.state.rushStart || Date.now())) / 60000)
       + " min) - ending the rush game, normal play next game", true);
-    Object.assign(Party.state, { phase: "end", script: "", running: "", finishedGame: me.gamename || "" });
+    Object.assign(Party.state, { phase: "end", script: "", running: "", finishedGame: currentGameId() });
     Party.writeGame();
     _rushQuitAt = Date.now();
     try {
@@ -2674,7 +2798,7 @@
     _stall.fired = true;
     log("Nothing has moved for " + settings.StallMinutes + " minutes (" + getAreaName(me.area)
       + (Party.state.running ? ", " + Party.state.running : "") + ") - leaving this game to start fresh", true);
-    Object.assign(Party.state, { phase: isLeader ? "end" : "left", script: "", running: "", finishedGame: me.gamename || "" });
+    Object.assign(Party.state, { phase: isLeader ? "end" : "left", script: "", running: "", finishedGame: currentGameId() });
     Party.writeGame();
     _rushQuitAt = Date.now(); // rushWatchdog pulls the plug if the quit doesn't take
     try {
@@ -3243,7 +3367,7 @@
           true
         );
         me.overhead("Party: everyone is in " + live.profile + "'s game - joining it");
-        Party.state.finishedGame = me.gamename || "";
+        Party.state.finishedGame = currentGameId();
         Party.state.phase = "left";
         Party.writeGame();
         _hostCache = { tick: 0, value: "" };
@@ -3296,7 +3420,7 @@
           + (report.skipped.length ? ", left out: " + report.skipped.join(", ") : "")
           + ", host restarts: " + report.restarts + ", members: " + here.length + " - " + why, true);
         const row = [
-          new Date().toISOString(), me.gamename || "", ["Normal", "Nightmare", "Hell"][me.diff] || "", myProfile, mins,
+          new Date().toISOString(), currentGameId(), ["Normal", "Nightmare", "Hell"][me.diff] || "", myProfile, mins,
           here.length, report.runs.length, report.restarts, report.runs.join(" "), report.skipped.join(" "), why,
         ].join(",") + "\n";
         const file = "logs/party-report.csv";
@@ -3521,7 +3645,7 @@
       }
     }
 
-    Object.assign(Party.state, { phase: "end", script: "", needers: [], finishedGame: me.gamename || "" });
+    Object.assign(Party.state, { phase: "end", script: "", needers: [], finishedGame: currentGameId() });
     Party.writeGame();
     writeReport(endAsked ? "ended by command" : "finished the list");
     log("Leader finished the script list, ending game", true);
@@ -3641,7 +3765,7 @@
         !orphanSince && (orphanSince = getTickCount());
         if (getTickCount() - orphanSince > Time.seconds(45)) {
           log("Nobody is leading this game (" + leader + " is following too) - leaving", true);
-          Object.assign(Party.state, { phase: "left", finishedGame: me.gamename || "" });
+          Object.assign(Party.state, { phase: "left", finishedGame: currentGameId() });
           Party.writeGame();
           break;
         }
@@ -3741,7 +3865,7 @@
     }
 
     // remember this game is done so the entry script doesn't rejoin it
-    Party.state.finishedGame = me.gamename || "";
+    Party.state.finishedGame = currentGameId();
     Party.state.phase = "left";
     Party.writeGame();
   };
@@ -3869,7 +3993,7 @@
 
     if (Date.now() - _leaderSeenTick > Time.seconds(leaderLostLimit())) {
       _leaderGone = true;
-      Party.state.finishedGame = me.gamename || "";
+      Party.state.finishedGame = currentGameId();
       Party.state.phase = "left";
       Party.writeGame();
       log("Leader left the game - leaving and waiting for the next one", true);
@@ -4595,8 +4719,8 @@
     }
 
     if (_staleGame) {
-      log("Still in " + (me.gamename || "the old game") + ", a game we already ended - leaving", true);
-      Object.assign(Party.state, { phase: "left", finishedGame: me.gamename || "" });
+      log("Still in " + (currentGameId() || "the old game") + ", a game we already ended - leaving", true);
+      Object.assign(Party.state, { phase: "left", finishedGame: currentGameId() });
       Party.writeGame();
       scriptBroadcast("quit");
       delay(5000);
