@@ -1344,8 +1344,37 @@
     }
   };
 
+  /**
+   * Andariel: the kill gives the whole party the quest, but act 2 only opens for us (me.andariel = the "able to go to
+   * act II" quest) once WE take Warriv's boat. The leader's andariel script does that at its end; a follower that just
+   * stuck to the leader never does, so it reads as "andariel not done", misses it twice and is sent off to solo
+   * games (starting over at the countess). The party already has the quest here - just take the boat too.
+   * @returns {boolean} true if we went to act 2
+   */
+  const finishAndariel = function () {
+    try {
+      if (me.andariel) return false;
+      const id = sdk.quest.id.SistersToTheSlaughter;
+      const ready = Misc.checkQuest(id, sdk.quest.states.Completed)
+        || Misc.checkQuest(id, sdk.quest.states.ReqComplete)
+        || Misc.checkQuest(id, sdk.quest.states.PartyMemberComplete);
+      if (!ready) return false;
+
+      me.overhead("Party: taking Warriv to act 2");
+      Town.goToTown(1);
+      if (!Pather.changeAct(2)) return false;
+      log(me.name + " finished the Andariel quest (took Warriv to act 2)", true);
+      return true;
+    } catch (e) {
+      console.warn("Party :: finishing the Andariel quest failed - " + (e.message || e));
+      me.cancel();
+      return false;
+    }
+  };
+
   const collectReward = function (script) {
     if (script === "duriel") return finishDuriel();
+    if (script === "andariel") return finishAndariel();
     let info = rewardTalks[script];
     if (!info) return false;
     try {
