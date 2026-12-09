@@ -1135,7 +1135,8 @@ const LocationAction = {
     if (Starter.inGame || Starter.gameInfo.error) {
       !Starter.gameStart && (Starter.gameStart = DataFile.getStats().ingameTick);
 
-      if (getTickCount() - Starter.gameStart < Starter.Config.MinGameTime * 1e3 && !Party.isFollower && !Party.rejoinTarget()) {
+      if (getTickCount() - Starter.gameStart < Starter.Config.MinGameTime * 1e3 && !Party.isFollower
+        && !Party.isGroupFollower() && !Party.rejoinTarget()) {
         ControlAction.timeoutDelay("Min game time wait", Starter.Config.MinGameTime * 1e3 + Starter.gameStart - getTickCount());
       }
     }
@@ -1288,7 +1289,7 @@ const LocationAction = {
       !Starter.gameStart && (Starter.gameStart = DataFile.getStats().ingameTick);
 
       if (getTickCount() - Starter.gameStart < Starter.Config.MinGameTime * 1e3 && !joinInfo && !Party.isFollower
-        && !Party.rejoinTarget()) {
+        && !Party.isGroupFollower() && !Party.rejoinTarget()) {
         let _waitTime = Starter.Config.MinGameTime * 1e3 + Starter.gameStart - getTickCount();
         ControlAction.timeoutDelay("Min game time wait", _waitTime);
       }
